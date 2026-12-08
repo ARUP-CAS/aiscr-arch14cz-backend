@@ -1,5 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_submodules
 
+# On Windows, importing Deposit GUI prepares its Graphviz and PyGraphviz bundle.
+import deposit_gui
+
+deposit_gui_dgui = Path(deposit_gui.__file__).resolve().parent / 'dgui'
+graphviz_datas = [
+    (str(deposit_gui_dgui / 'graphviz_win'), 'deposit_gui/dgui/graphviz_win'),
+    (str(deposit_gui_dgui / 'pygraphviz'), 'deposit_gui/dgui/pygraphviz'),
+]
 
 block_cipher = None
 
@@ -8,17 +18,14 @@ a = Analysis(
     ['..\\bin\\start_arch14cz.py'],
     pathex=['..\\venv\\Lib\\site-packages\\'],
     binaries=[],
-    datas=[],
+    datas=graphviz_datas,
     hiddenimports=[
 		'arch14cz_backend',
 		'deposit_gui',
-		'networkit.base',
-		'networkit.helpers',
-		'networkit.traversal',
 		'xml.dom',
 		'scipy.io',
 		'scipy.special._cdflib',
-	],
+	] + collect_submodules('networkit'),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

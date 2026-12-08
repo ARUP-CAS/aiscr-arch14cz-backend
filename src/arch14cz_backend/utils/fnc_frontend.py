@@ -7,9 +7,10 @@ from arch14cz_backend.utils.fnc_convert import (
 )
 
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 import psycopg2
-import time
+from psycopg2.extensions import quote_ident
 import sys
 import os
 
@@ -66,41 +67,47 @@ def check_connection(
 
 def publish_data(cmodel, frontend_connection, path_curve, progress):
 	
-	def cancel_progress(n_published, n_rows, errors):
-		
-		cmodel._model.blockSignals(False)
-		cmodel.on_changed([],[])
-		return n_published, n_rows, errors
-	
-	errors = []
-	n_published = 0
 	n_rows = 0
-	
+
 	if "" in list(frontend_connection.values()):
-		return n_published, n_rows, ["Invalid connection specified"]
+		return 0, n_rows, ["Invalid connection specified"]
 	
 	if not os.path.isfile(path_curve):
-		return n_published, n_rows, ["Calibration Curve file not found"]
+		return 0, n_rows, ["Calibration Curve file not found"]
 	
 	cmodel._model.blockSignals(True)
 	
-	progress.update_state(text = "Calculating order for relative dates")
-	errors = update_order(cmodel, progress)
-	if errors:
-		return cancel_progress(n_published, n_rows, errors)
-	
-	progress.update_state(text = "Generating Arch14CZ ID for each record")
-	n_rows, errors = generate_ids(cmodel)
-	if errors:
-		return cancel_progress(n_published, n_rows, errors)
-	
-	cmax = 3*n_rows + 32
-	
-	progress.update_state(text = "Calibrating C-14 dates")
-	errors, cnt = update_ranges(cmodel, path_curve, progress, cnt = 1, cmax = cmax)
-	if errors:
-		return cancel_progress(n_published, n_rows, errors)
-	
+	try:
+		progress.update_state(text = "Calculating order for relative dates")
+		errors = update_order(cmodel, progress)
+		if errors:
+			return 0, n_rows, errors
+
+		progress.update_state(text = "Generating Arch14CZ ID for each record")
+		n_rows, errors = generate_ids(cmodel)
+		if errors:
+			return 0, n_rows, errors
+
+		cmax = 3*n_rows + 32
+
+		progress.update_state(text = "Calibrating C-14 dates")
+		errors, cnt = update_ranges(cmodel, path_curve, progress, cnt = 1, cmax = cmax)
+		if errors:
+			return 0, n_rows, errors
+
+		settings = update_port(frontend_connection)
+		schema = settings.pop("schema")
+		with closing(psycopg2.connect(**settings)) as conn, conn, conn.cursor() as cursor:
+			n_published = _publish_tables(cursor, schema, cmodel, progress, cnt, cmax)
+		return n_published, n_rows, []
+	except Exception as exc:
+		return 0, n_rows, [str(exc)]
+	finally:
+		cmodel._model.blockSignals(False)
+		cmodel.on_changed([],[])
+
+
+def _publish_tables(cursor, schema, cmodel, progress, cnt, cmax):
 	progress.update_state(text = "Creating tables", value = cnt, maximum = cmax)
 	table_meta = "c_14_metadata"
 	table_main = "c_14_main"
@@ -112,44 +119,24 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	table_material = "c_14_dict_material"
 	table_relative_dating = "c_14_dict_relative_dating"
 	
-	frontend_connection = update_port(frontend_connection)
-	schema = frontend_connection["schema"]
-	del frontend_connection["schema"]
-	try:
-		conn = psycopg2.connect(**frontend_connection)
-	except:
-		_, exc_value, _ = sys.exc_info()
-		return cancel_progress(n_published, n_rows, [str(exc_value)])
-	cursor = conn.cursor()
-	cursor.execute(
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = '%s';" % (schema)
-	)
-	tables = [row[0] for row in cursor.fetchall()]
-	table_names = set([
-		table_meta, table_main, table_country, table_district, table_cadastre, 
+	# Serialize publishers while ordinary readers continue using the committed data.
+	cursor.execute("SELECT pg_advisory_xact_lock(hashtext('arch14cz.publish'), hashtext(%s))", (schema,))
+	cursor.execute("SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname = %s", (schema,))
+	tables = {row[0] for row in cursor.fetchall()}
+	grant_frontend_reader = schema == "frontend"
+	schema = quote_ident(schema, cursor)
+	table_names = (
+		table_meta, table_main, table_country, table_district, table_cadastre,
 		table_activity_area, table_feature, table_material, table_relative_dating,
-	])
+	)
 	for name in table_names:
 		cnt += 1
 		progress.update_state(value = cnt, maximum = cmax)
 		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+			raise RuntimeError("Cancelled by user")
 		if name in tables:
-			cursor.execute("DROP TABLE IF EXISTS %s.\"%s\";" % (schema, name))
-	
-	# wait until tables are deleted
-	conn.commit()
-	while True:
-		cursor = conn.cursor()
-		cursor.execute(
-			"SELECT table_name FROM information_schema.tables WHERE table_schema = '%s';" % (schema)
-		)
-		tables = set([row[0] for row in cursor.fetchall()])
-		if (not tables) or (not tables.issubset(table_names)):
-			break
-		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
-		time.sleep(0.5)
+			cursor.execute("DELETE FROM %s.%s" % (schema, name))
+
 	if table_meta not in tables:
 		cursor.execute('''CREATE TABLE %s.%s (
 			"Variable" TEXT,
@@ -198,7 +185,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 		cnt += 1
 		progress.update_state(value = cnt, maximum = cmax)
 		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+			raise RuntimeError("Cancelled by user")
 		if name not in tables:
 			cursor.execute('''CREATE TABLE %s.%s (
 				"Name" TEXT,
@@ -208,7 +195,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 		cnt += 1
 		progress.update_state(value = cnt, maximum = cmax)
 		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+			raise RuntimeError("Cancelled by user")
 		if name not in tables:
 			cursor.execute('''CREATE TABLE %s.%s (
 				"Code" TEXT,
@@ -234,21 +221,18 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
-	
-	# wait until tables are created on server
-	conn.commit()
-	tables = set([])
-	while not tables.issubset(table_names):
-		cursor = conn.cursor()
-		cursor.execute(
-			"SELECT table_name FROM information_schema.tables WHERE table_schema = '%s';" % (schema)
-		)
-		tables = set([row[0] for row in cursor.fetchall()])
-		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
-		time.sleep(0.5)
-	
+		raise RuntimeError("Cancelled by user")
+
+	# A new frontend table also needs to be readable on its first publish.
+	if grant_frontend_reader:
+		cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = 'dbarch14_readonly'")
+		if cursor.fetchone():
+			for name in table_names:
+				table = "%s.%s" % (schema, name)
+				cursor.execute("SELECT has_table_privilege('dbarch14_readonly', %s, 'SELECT')", (table,))
+				if not cursor.fetchone()[0]:
+					cursor.execute("GRANT SELECT ON TABLE %s TO dbarch14_readonly" % table)
+
 	progress.update_state(text = "Collecting data", value = cnt, maximum = cmax)
 	
 	dict_country = set([])
@@ -274,7 +258,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	for row in range(len(query)):
 		progress.update_state(value = cnt, maximum = cmax)
 		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+			raise RuntimeError("Cancelled by user")
 		cnt += 1
 		
 		obj_id = query[row, "C_14_Analysis", "Arch14CZ_ID"][0]
@@ -324,7 +308,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	lookup_Activity_Area = {}   # {obj_id: {Name, AMCR_ID}, ...}
 	query = cmodel.get_query(
@@ -340,7 +324,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	lookup_Feature = {}   # {obj_id: {Name, AMCR_ID}, ...}
 	query = cmodel.get_query(
@@ -356,7 +340,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	lookup_Material = {}   # {obj_id: {Name, AMCR_ID}, ...}
 	query = cmodel.get_query(
@@ -372,7 +356,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	lookup_Source = defaultdict(list)  # {obj_id: [{Description, URI, Reference}, ...], ...}
 	query = cmodel.get_query(
@@ -392,7 +376,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	lookup_Relative_Dating = defaultdict(list)  # {obj_id: [{Name, General, AMCR_ID, Order_Min, Order_Max}, ...], ...}
 	query = cmodel.get_query(
@@ -412,7 +396,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	query = cmodel.get_query(
 		"SELECT Relative_Dating.Name, Relative_Dating.General, Relative_Dating.AMCR_ID, \
@@ -430,7 +414,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	
 	progress.update_state(text = "Storing data", value = cnt, maximum = cmax)
 	
@@ -452,7 +436,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 		cnt += 1
 		progress.update_state(value = cnt, maximum = cmax)
 		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+			raise RuntimeError("Cancelled by user")
 		for values in data:
 			if values[0] != "unpublished":
 				cursor.execute("INSERT INTO %s.%s VALUES (%%s, %%s);" % (schema, name), values)
@@ -460,7 +444,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	for country, country_code in dict_country:
 		cursor.execute(
 			"INSERT INTO %s.%s VALUES (%%s, %%s, %%s);" % (schema, table_country), 
@@ -470,7 +454,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	for district, country_code, district_code in dict_district:
 		if district:
 			code = "%s#%s" % (country_code, district)
@@ -482,7 +466,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	for cadastre, district, country_code, cadastre_code in dict_cadastre:
 		if cadastre:
 			code = "%s#%s#%s" % (country_code, district, cadastre)
@@ -495,7 +479,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 	cnt += 1
 	progress.update_state(value = cnt, maximum = cmax)
 	if progress.cancel_pressed():
-		return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+		raise RuntimeError("Cancelled by user")
 	for name, amcr_id, order_min, order_max in dict_relative_dating:
 		code = "%d#%d" % (order_min, order_max)
 		cursor.execute(
@@ -510,7 +494,7 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 		cnt += 1
 		progress.update_state(value = cnt, maximum = cmax)
 		if progress.cancel_pressed():
-			return cancel_progress(n_published, n_rows, ["Cancelled by user"])
+			raise RuntimeError("Cancelled by user")
 		
 		obj_id = obj.id
 		vC_14_Activity = float_or_none(obj.get_descriptor("C_14_Activity_BP"))
@@ -627,8 +611,6 @@ def publish_data(cmodel, frontend_connection, path_curve, progress):
 		("date_updated", datestr)
 	)
 	
-	conn.commit()
-	conn.close()
-	
-	return cancel_progress(n_published, n_rows, errors)
-
+	if progress.cancel_pressed():
+		raise RuntimeError("Cancelled by user")
+	return n_published
