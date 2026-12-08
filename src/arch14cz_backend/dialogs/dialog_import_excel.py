@@ -1,6 +1,6 @@
 from arch14cz_backend.view.vertical_scroll_area import VerticalScrollArea
 
-from PySide2 import (QtWidgets, QtCore, QtGui)
+from PySide6 import (QtWidgets, QtCore, QtGui)
 
 from openpyxl import load_workbook
 from pathlib import Path

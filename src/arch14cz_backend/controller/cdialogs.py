@@ -5,7 +5,7 @@ from arch14cz_backend.dialogs.dialog_about import DialogAbout
 
 from deposit_gui import DCDialogs
 
-from PySide2 import (QtWidgets, QtCore, QtGui)
+from PySide6 import (QtWidgets, QtCore, QtGui)
 import os
 
 class CDialogs(DCDialogs):

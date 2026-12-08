@@ -101,7 +101,7 @@ def get_phasing(cmodel,
 		# returns [idx, ...]; idx = index in chronostrat
 		
 		circulars = set([])
-		G = nx.from_numpy_matrix(chronostrat, create_using = nx.DiGraph)
+		G = nx.from_numpy_array(chronostrat, create_using = nx.DiGraph)
 		for i, j in G.edges:
 			if nx.has_path(G, j, i):
 				circulars.add(i)

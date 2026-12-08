@@ -267,4 +267,4 @@ This software uses the following open source packages:
 
 ## License <a name="license"></a>
 
-This code is licensed under the [GNU GENERAL PUBLIC LICENSE](https://www.gnu.org/licenses/gpl-3.0.en.html) - see the [LICENSE](LICENSE) file for details
+Distributed under the [MIT License](https://opensource.org/license/mit). See the repository’s [LICENSE](LICENSE) file.

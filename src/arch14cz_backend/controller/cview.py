@@ -2,7 +2,7 @@ from deposit_gui import AbstractSubcontroller
 
 from arch14cz_backend.view.view import View
 
-from PySide2 import (QtWidgets, QtCore, QtGui)
+from PySide6 import (QtWidgets, QtCore, QtGui)
 from pathlib import Path
 import json
 import os

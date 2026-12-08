@@ -8,7 +8,7 @@ from arch14cz_backend import __version__
 from deposit_gui.controller.controller import Controller as DepositController
 from deposit.utils.fnc_serialize import (decrypt_password)
 
-from PySide2 import (QtWidgets, QtCore, QtGui)
+from PySide6 import (QtWidgets, QtCore, QtGui)
 import json
 import sys
 import os

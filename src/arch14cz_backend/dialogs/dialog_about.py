@@ -4,7 +4,7 @@
 from arch14cz_backend import __version__, __date__
 import arch14cz_backend
 
-from PySide2 import (QtWidgets, QtCore, QtGui)
+from PySide6 import (QtWidgets, QtCore, QtGui)
 import os
 
 class DialogAbout(QtWidgets.QFrame):
@@ -27,11 +27,10 @@ class DialogAbout(QtWidgets.QFrame):
 <h2>Arch<span style="color:red">14C</span>Z - backend</h2>
 <h4>Backend interface for <a href="https://arch14.cz">Arch14CZ - Czech Archaeological Radiocarbon Database</a></h4>
 <p>Version %s (%s)</p>
-<p>Copyright © <a href="mailto:peter.demjan@gmail.com">Peter Demján</a> 2022 - %s</p>
-<p>&nbsp;</p>
 <p>This application uses the Graph-based data storage <a href="https://github.com/demjanp/deposit">Deposit</a></p>
 <p>&nbsp;</p>
 <p>Licensed under the <a href="https://www.gnu.org/licenses/gpl-3.0.en.html">GNU General Public License</a></p>
+<p>Distributed under the [MIT License](https://opensource.org/license/mit).</a></p>
 <p><a href="https://github.com/ARUP-CAS/aiscr-arch14cz-backend">Home page</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<a href="%s">Third party libraries</a></p>
 		''' % (__version__, __date__, __date__.split(".")[-1], path_third))
 		label.setOpenExternalLinks(True)

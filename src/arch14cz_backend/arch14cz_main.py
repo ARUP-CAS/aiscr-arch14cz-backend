@@ -1,7 +1,7 @@
 from arch14cz_backend.controller.controller import Controller
 from deposit.utils.fnc_files import (clear_temp_dir)
 
-from PySide2 import (QtWidgets)
+from PySide6 import (QtWidgets)
 import sys
 
 class Arch14CZMain(object):
@@ -13,7 +13,7 @@ class Arch14CZMain(object):
 		
 		self.controller = Controller()
 		
-		app.exec_()
+		app.exec()
 	
 	def __del__(self):
 		
